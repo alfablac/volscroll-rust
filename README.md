@@ -1,69 +1,150 @@
-# volscroll-rust
+<div align="center">
+  <img src="assets/icon.png" width="96" alt="volscroll logo">
 
-Scroll over the Windows taskbar to change the system volume.
-A Rust port of [tb-vol-scroll](https://github.com/dvingerh/tb-vol-scroll) by dvingerh, with modern/custom fonts, several tray-icon and status-bar styles, and "Start with Windows".
+  # volscroll
 
-![All tray icon and status bar styles](docs/styles.png)
+  *Scroll over the Windows taskbar to change the volume.*
+
+  [![Build](https://img.shields.io/github/actions/workflow/status/alfablac/volscroll-rust/build.yml?branch=main&style=flat-square)](https://github.com/alfablac/volscroll-rust/actions)
+  [![Release](https://img.shields.io/github/v/release/alfablac/volscroll-rust?style=flat-square)](https://github.com/alfablac/volscroll-rust/releases/latest)
+  [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square)](#installation)
+  [![Rust](https://img.shields.io/badge/Rust-stable-B7410E?style=flat-square)](https://www.rust-lang.org)
+  [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+
+  [Features](#features) • [Installation](#installation) • [Usage](#usage) • [Customization](#customization) • [Building](#building-from-source)
+
+</div>
+
+A small, native tray app: put the mouse over the taskbar and use the wheel to change the system volume, mute, or switch the output device. It's a Rust rewrite of [tb-vol-scroll](https://github.com/dvingerh/tb-vol-scroll) that keeps every feature of the original and adds modern fonts, new tray and on-screen styles, and a proper installer.
+
+![Tray icon and status bar styles](docs/styles.png)
 
 ## Features
 
-Everything tb-vol-scroll does:
+- **Volume from the taskbar.** Scroll anywhere on any taskbar (primary or secondary monitor, any screen edge).
+- **Modifier keys.** <kbd>Alt</kbd> for precise steps, <kbd>Ctrl</kbd> to mute/unmute, <kbd>Shift</kbd> to switch playback devices.
+- **Live tray icon.** Shows the volume and mute state, with seven styles: Number, Badge, Ring, Ring + number, Bars, Speaker, Level meter.
+- **Status bar near the cursor.** Four styles: Classic, Pill, Flyout (Windows 11 look), Minimal. It follows the cursor and auto-hides.
+- **Any font.** Installed fonts at any weight (variable fonts supported) or your own `.ttf`/`.otf` files. Default is *Segoe UI Variable*.
+- **Volume slider popup.** Slider, mute button and peak meter, one click on the tray icon.
+- **Playback devices window.** See all outputs and pick the default one.
+- **Start with Windows.** From the tray menu, the settings or the installer.
+- **Self-update** from GitHub releases.
+- **Light footprint.** Single ~5 MB executable, no runtime, settings in a plain TOML file.
+
+## Installation
+
+Download from the [latest release](https://github.com/alfablac/volscroll-rust/releases/latest):
+
+| File | Use it when |
+|---|---|
+| `volscroll-setup-<version>.exe` | You want an installer: Start menu entry, optional autostart, uninstaller. Installs per user, no admin needed. |
+| `volscroll-<version>-portable.zip` | You want to run it from any folder or a USB drive. Settings stay next to the exe. |
+| `volscroll.exe` | You just want the executable (this is also what the built-in updater downloads). |
+
+> [!NOTE]
+> Windows SmartScreen may warn about an unrecognized app because the executable isn't code-signed. Choose **More info → Run anyway**.
+
+## Usage
+
+Start volscroll. An icon with the current volume appears in the notification area.
 
 | Action | Result |
 |---|---|
-| Scroll over the taskbar | Volume up/down (normal step, or the precise step below the threshold) |
-| Hold **ALT** + scroll | Precise volume steps |
-| Hold **CTRL** + scroll | Down mutes, up unmutes |
-| Hold **SHIFT** + scroll | Switch between playback devices |
-| Left-click tray icon | Volume Slider Control (slider, mute button, peak meter) |
-| Middle-click tray icon | Toggle mute |
-| Right-click tray icon | Menu |
+| Scroll over the taskbar | Volume up/down |
+| <kbd>Alt</kbd> + scroll | Precise volume steps |
+| <kbd>Ctrl</kbd> + scroll | Down mutes, up unmutes |
+| <kbd>Shift</kbd> + scroll | Switch to the next/previous playback device |
+| Left-click the tray icon | Open the volume slider |
+| Middle-click the tray icon | Toggle mute |
+| Right-click the tray icon | Menu: devices, volume mixer, settings, start with Windows, updates, restart (as admin), exit |
 
-- Works on the primary and secondary taskbars, at any edge (bottom, top, left, right).
-- Status bar near the cursor while scrolling: volume, "Device: Muted/Unmuted", "(2/3) Device: Active". It follows the cursor along the taskbar and auto-hides.
-- Tray icon shows the current volume (red→green gradient by default), a mute indicator, or "X" when no device is available. Tooltip: `Device (Bluetooth): 42%`.
-- Tray menu: Audio Playback Devices, System Volume Mixer, Volume Slider Control, Configuration, Check for Updates, Open Current/Startup Directory, Restart, Restart (Administrator), Exit.
-- Configuration (all options of the original): scroll steps, precise threshold, invert direction, enable/disable each hotkey, ignore taskbar visibility, status bar on/off, auto-hide time, colours (solid or gradient), text colour, opacity, padding, fonts, tray icon size/alignment/hinting override, request administrator on startup.
-- Reacts to devices being added/removed and to default-device/volume changes made elsewhere.
-- Single instance, `trayless` argument, self-update from GitHub releases.
+Below the *precise threshold* (10% by default) scrolling uses the precise step automatically, so fine adjustments at low volume come for free.
 
-New in this port:
+> [!TIP]
+> On recent Windows 11 builds, scrolling over the built-in speaker icon also changes the volume. If you get double steps there, enable **Block the wheel event from reaching the taskbar** in the settings.
 
-1. **Modern and custom fonts.** Any installed font (defaults to *Segoe UI Variable*), at any weight 100–900 (variable fonts are instanced at that weight), italic or not. Load your own `.ttf`/`.otf` with **Load font file…** in the font picker, or drop files in `%APPDATA%\volscroll\fonts` (or a `fonts\` folder next to the exe).
-2. **Tray icon styles** with volume and mute: Number, Badge, Ring gauge, Ring + number, Bars, Speaker + waves, Level meter. Mute can be shown as a crossed speaker, a red "M", or the current style dimmed with a slash.
-   **Status bar styles:** Classic (the original growing bar), Pill, Flyout (Windows 11 look), Minimal. Corner radius is configurable.
-3. **Start with Windows** from the tray menu or the Behavior tab (HKCU `Run` key; the entry is repaired automatically if you move the exe).
+## Customization
 
-Also: the Shift-switch can wrap around, and the wheel event can optionally be blocked from reaching the taskbar (useful on Windows 11 builds where scrolling over the speaker icon already changes the volume).
+Open **Configuration** from the tray menu. Every change has a live preview.
 
-## Install
+- **Behavior:** scroll steps, precise threshold, invert direction, enable/disable each hotkey, wrap-around when switching devices, handling scrolls while the taskbar is hidden, status bar timeout, start with Windows, run as administrator.
+- **Status bar:** style, font, colour (solid or red→green gradient), text colour, opacity, padding, corner radius.
+- **Tray icon:** style, how mute is shown (crossed speaker, red "M", or dimmed), font, colour/gradient, and an optional manual size, alignment and anti-aliasing override.
 
-Download `volscroll.exe` from [Releases](https://github.com/alfablac/volscroll-rust/releases) and run it. No installer, no runtime needed.
+### Custom fonts
 
-Settings are stored in `%APPDATA%\volscroll\volscroll.toml`. For a portable setup, put an (even empty) `volscroll.toml` next to the exe.
+In the font picker, click **Load font file…** and choose a `.ttf`, `.otf` or `.ttc`. The file is copied to `%APPDATA%\volscroll\fonts`, so you can delete the original. You can also drop font files there, or in a `fonts\` folder next to the executable.
 
-Arguments: `trayless` runs without a tray icon (open the settings with `volscroll.exe --ui config`).
+### Settings file
 
-> With *Request Administrator permissions on startup* enabled, Windows shows a UAC prompt every time it starts from the Run key. Scrolling works without elevation, except while an elevated window has focus.
+Settings live in `%APPDATA%\volscroll\volscroll.toml`. If a `volscroll.toml` file exists next to the executable (as in the portable zip), that one is used instead. Unknown or missing keys fall back to defaults, so the file can be edited by hand:
 
-## Build
+```toml
+[behavior]
+normal_step = 5
+precise_step = 1
+precise_threshold = 10
 
-```sh
-cargo build --release          # target\release\volscroll.exe
-cargo test
-cargo run --example preview    # renders docs/styles.png (works on any OS)
+[tray]
+style = "ring_number"     # number | badge | ring | ring_number | bars | speaker | level
+mute_style = "speaker_cross"
+
+[status_bar]
+style = "flyout"          # classic | pill | flyout | minimal
+font = { family = "Cascadia Code", size = 11.0, weight = 600 }
 ```
 
-Pushing a tag such as `v1.0.1` makes GitHub Actions build and publish a release; the built-in updater picks up its `.exe`.
+### Command-line arguments
 
-## How it's built
+| Argument | Effect |
+|---|---|
+| `trayless` | Run without a tray icon. Open the settings with `volscroll.exe --ui config`. |
+| `--ui config` / `devices` / `slider` / `update` | Open one of the windows directly. |
 
-- `app.rs`: tray process — hidden Win32 window, `Shell_NotifyIcon`, a `WH_MOUSE_LL` hook on its own thread, scroll actions.
-- `audio.rs`: Core Audio (`IAudioEndpointVolume`, `IAudioMeterInformation`, `IMMNotificationClient`) and `IPolicyConfig` for switching the default device.
-- `render.rs`: tray icons and status bars drawn with tiny-skia + ab_glyph (platform independent).
-- `overlay.rs`: the status bar as a click-through per-pixel-alpha layered window.
-- `ui/`: Configuration, Audio Playback Devices, Volume Slider and Update windows in egui. They run as `volscroll.exe --ui <kind>`, so the tray process stays small.
+> [!WARNING]
+> With **Request Administrator permissions on startup** enabled, Windows shows a UAC prompt each time volscroll starts with Windows. Elevation is only needed for scrolling while an elevated window has focus.
 
-## Credits
+## Building from source
 
-Original idea and design: [tb-vol-scroll](https://github.com/dvingerh/tb-vol-scroll) (MIT) by dvingerh.
+Requirements: Windows 10/11 and the [Rust toolchain](https://rustup.rs) (stable, MSVC).
+
+```sh
+git clone https://github.com/alfablac/volscroll-rust.git
+cd volscroll-rust
+cargo build --release        # target\release\volscroll.exe
+cargo test
+```
+
+To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run:
+
+```sh
+iscc /DAppVersion=1.0.0 installer\volscroll.iss   # target\installer\volscroll-setup-1.0.0.exe
+```
+
+`cargo run --example preview` renders every style into `docs/styles.png`. It works on any OS because the drawing code is platform independent.
+
+### Releasing
+
+Bump `version` in `Cargo.toml`, commit, then tag and push:
+
+```sh
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+GitHub Actions lints, tests and builds the exe, installer and portable zip, then attaches them to a new release.
+
+## How it works
+
+| Module | Role |
+|---|---|
+| `app.rs` | Tray process: hidden Win32 window, `Shell_NotifyIcon`, a low-level mouse hook on its own thread, scroll actions |
+| `audio.rs` | Core Audio (`IAudioEndpointVolume`, `IAudioMeterInformation`, `IMMNotificationClient`) and `IPolicyConfig` for switching the default device |
+| `render.rs` | Tray icons and status bars drawn with [tiny-skia](https://github.com/RazrFalcon/tiny-skia) and [ab_glyph](https://github.com/alexheretic/ab-glyph) |
+| `overlay.rs` | The status bar as a click-through, per-pixel-alpha layered window |
+| `ui/` | Settings, devices, slider and update windows in [egui](https://github.com/emilk/egui), started as `volscroll.exe --ui <kind>` so the tray process stays lean |
+
+## Acknowledgements
+
+Based on [tb-vol-scroll](https://github.com/dvingerh/tb-vol-scroll) by dvingerh.

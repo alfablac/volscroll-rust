@@ -36,12 +36,22 @@ pub fn latest() -> Result<Release, String> {
     let body = curl(&[&format!("https://api.github.com/repos/{REPO}/releases/latest")])?;
     let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     let tag = v["tag_name"].as_str().ok_or("no releases published yet")?.to_string();
-    let asset_url = v["assets"].as_array().and_then(|a| {
-        a.iter()
-            .filter_map(|x| x["browser_download_url"].as_str())
-            .find(|u| u.to_ascii_lowercase().ends_with(".exe"))
-            .map(str::to_string)
-    });
+    // Releases carry both the portable `volscroll.exe` and `volscroll-setup-<ver>.exe`;
+    // self-update swaps the executable in place, so it wants the portable one.
+    let urls: Vec<&str> = v["assets"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str()).collect())
+        .unwrap_or_default();
+    let asset_url = urls
+        .iter()
+        .find(|u| u.to_ascii_lowercase().ends_with("/volscroll.exe"))
+        .or_else(|| {
+            urls.iter().find(|u| {
+                let l = u.to_ascii_lowercase();
+                l.ends_with(".exe") && !l.contains("setup")
+            })
+        })
+        .map(|u| u.to_string());
     Ok(Release {
         tag,
         prerelease: v["prerelease"].as_bool().unwrap_or(false),
