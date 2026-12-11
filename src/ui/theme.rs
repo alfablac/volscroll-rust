@@ -36,6 +36,7 @@ pub mod icon {
     pub const RESET: char = '\u{E777}';
     pub const MOUSE: char = '\u{E962}';
     pub const LINK: char = '\u{E71B}';
+    pub const CHECK: char = '\u{E73E}';
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -141,8 +142,42 @@ fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
-#[derive(Clone, Copy)]
-struct HasIcons(bool);
+/// Which icon font is loaded. Windows always has a Segoe one; the open-source
+/// "Fluent System Icons" (MIT) is only a stand-in for previews on other systems.
+#[derive(Clone, Copy, PartialEq)]
+enum IconFont {
+    None,
+    Segoe,
+    FluentOpen,
+}
+
+/// Segoe code point → Fluent System Icons code point (preview fallback only).
+fn map_open(ch: char) -> char {
+    let c = match ch {
+        icon::SETTINGS => 0xF6A9,
+        icon::VOLUME | icon::VOLUME2 | icon::VOLUME3 | icon::SPEAKERS => 0xEB42,
+        icon::MUTE => 0xEB4A,
+        icon::VOLUME0 => 0xEB38,
+        icon::VOLUME1 => 0xEB3D,
+        icon::HEADPHONES => 0xE6EE,
+        icon::MONITOR => 0xF359,
+        icon::PERSONALIZE => 0xF592,
+        icon::INFO => 0xF4A3,
+        icon::SYNC => 0xF190,
+        icon::CHEVRON_RIGHT => 0xF2B0,
+        icon::KEYBOARD => 0xF4B8,
+        icon::POWER => 0xF60E,
+        icon::FONT => 0xF7E4,
+        icon::COLOR => 0xF2F5,
+        icon::FOLDER => 0xF42E,
+        icon::RESET => 0xF19F,
+        icon::MOUSE => 0xE443,
+        icon::LINK => 0xF4E4,
+        icon::CHECK => 0xF294,
+        other => other as u32,
+    };
+    char::from_u32(c).unwrap_or(ch)
+}
 
 /// Load Segoe UI Variable (body), Segoe UI Semibold (titles) and the Fluent icon font.
 pub fn install_fonts(ctx: &egui::Context, fonts: &FontCache) {
@@ -161,7 +196,14 @@ pub fn install_fonts(ctx: &egui::Context, fonts: &FontCache) {
     let ui =
         add("ui", &[("Segoe UI Variable Text", 400), ("Segoe UI", 400), ("Inter", 400), ("Open Sans", 400)], &mut defs);
     let sb = add("semibold", &[("Segoe UI", 600), ("Inter", 600), ("Open Sans", 600)], &mut defs);
-    let icons = add("icons", &[("Segoe Fluent Icons", 400), ("Segoe MDL2 Assets", 400)], &mut defs);
+    let icon_font = if add("icons", &[("Segoe Fluent Icons", 400), ("Segoe MDL2 Assets", 400)], &mut defs) {
+        IconFont::Segoe
+    } else if add("icons", &[("FluentSystemIcons-Regular", 400)], &mut defs) {
+        IconFont::FluentOpen
+    } else {
+        IconFont::None
+    };
+    let icons = icon_font != IconFont::None;
     let prop = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let mut body = prop.clone();
     if ui {
@@ -175,7 +217,7 @@ pub fn install_fonts(ctx: &egui::Context, fonts: &FontCache) {
     defs.families.insert(semibold(), bold);
     defs.families.insert(icon_family(), if icons { vec!["icons".into()] } else { prop });
     ctx.set_fonts(defs);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("has_icons"), HasIcons(icons)));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("icon_font"), icon_font));
 }
 
 /// Apply the Fluent palette and metrics to the context.
@@ -256,13 +298,26 @@ pub fn setup(ctx: &egui::Context, fonts: &FontCache, theme: Theme) -> Pal {
     p
 }
 
+fn icon_font(ui: &Ui) -> IconFont {
+    ui.ctx().data(|d| d.get_temp::<IconFont>(egui::Id::new("icon_font"))).unwrap_or(IconFont::None)
+}
+
 pub fn has_icons(ui: &Ui) -> bool {
-    ui.ctx().data(|d| d.get_temp::<HasIcons>(egui::Id::new("has_icons"))).map(|h| h.0).unwrap_or(false)
+    icon_font(ui) != IconFont::None
+}
+
+fn icon_char(ui: &Ui, ch: char) -> char {
+    if icon_font(ui) == IconFont::FluentOpen {
+        map_open(ch)
+    } else {
+        ch
+    }
 }
 
 /// An icon glyph (blank space if the icon font is missing).
 pub fn glyph(ui: &mut Ui, ch: char, size: f32, color: Color32) -> Response {
     if has_icons(ui) {
+        let ch = icon_char(ui, ch);
         ui.add(
             egui::Label::new(RichText::new(ch.to_string()).font(FontId::new(size, icon_family())).color(color))
                 .selectable(false),
@@ -274,6 +329,7 @@ pub fn glyph(ui: &mut Ui, ch: char, size: f32, color: Color32) -> Response {
 
 fn paint_glyph(ui: &Ui, ch: char, center: egui::Pos2, size: f32, color: Color32) {
     if has_icons(ui) {
+        let ch = icon_char(ui, ch);
         ui.painter().text(center, Align2::CENTER_CENTER, ch, FontId::new(size, icon_family()), color);
     }
 }

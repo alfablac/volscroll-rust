@@ -11,13 +11,18 @@
   [![Rust](https://img.shields.io/badge/Rust-stable-B7410E?style=flat-square)](https://www.rust-lang.org)
   [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
-  [Features](#features) • [Installation](#installation) • [Usage](#usage) • [Customization](#customization) • [Building](#building-from-source)
+  [Features](#features) • [Screenshots](#screenshots) • [Installation](#installation) • [Usage](#usage) • [Customization](#customization) • [Building](#building-from-source)
+
+  <br>
+
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-behavior-light.png">
+    <img src="docs/screenshots/settings-behavior-dark.png" width="820" alt="volscroll settings window">
+  </picture>
 
 </div>
 
 A small, native tray app: put the mouse over the taskbar and use the wheel to change the system volume, mute, or switch the output device. It's a Rust rewrite of [tb-vol-scroll](https://github.com/dvingerh/tb-vol-scroll) that keeps every feature of the original and adds modern fonts, new tray and on-screen styles, and a proper installer.
-
-![Tray icon and status bar styles](docs/styles.png)
 
 ## Features
 
@@ -32,6 +37,24 @@ A small, native tray app: put the mouse over the taskbar and use the wheel to ch
 - **Always on.** Starts with Windows by default and restarts itself if it ever crashes or stops responding.
 - **Self-update** from GitHub releases.
 - **Light footprint.** Single ~5 MB executable, no runtime, settings in a plain TOML file.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/carousel.gif" width="820" alt="volscroll screenshots: in use on the taskbar, status bar and tray icon settings, playback devices, light mode, about and updates">
+</p>
+
+<details>
+<summary>All screenshots</summary>
+
+| | |
+|---|---|
+| ![In use](docs/screenshots/in-use.png) | ![Volume flyout](docs/screenshots/flyout-dark.png)<br>![Volume flyout, light](docs/screenshots/flyout-light.png) |
+| ![Status bar settings](docs/screenshots/settings-statusbar-dark.png) | ![Tray icon settings](docs/screenshots/settings-tray-dark.png) |
+| ![Playback devices](docs/screenshots/devices-dark.png) | ![Updates](docs/screenshots/updates-light.png) |
+| ![Behavior, light mode](docs/screenshots/settings-behavior-light.png) | ![About](docs/screenshots/settings-about-light.png) |
+
+</details>
 
 ## Installation
 
@@ -163,3 +186,9 @@ GitHub Actions lints, tests and builds the exe, installer and portable zip, then
 ## Acknowledgements
 
 Based on [tb-vol-scroll](https://github.com/dvingerh/tb-vol-scroll) by dvingerh.
+
+## Style gallery
+
+Every tray icon style (on a dark and a light taskbar, at 32 px and 16 px) and status bar style, rendered by `cargo run --example preview`:
+
+![Tray icon and status bar styles](docs/styles.png)

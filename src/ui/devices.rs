@@ -115,7 +115,7 @@ impl eframe::App for DevicesApp {
                         theme::card(ui, &p, Some(device_icon(d)), &d.name, Some(&desc), |ui| {
                             if d.is_default {
                                 ui.label(RichText::new("Default").color(p.accent));
-                                theme::glyph(ui, '\u{E73E}', 14.0, p.accent); // CheckMark
+                                theme::glyph(ui, icon::CHECK, 14.0, p.accent);
                             } else if theme::button(ui, "Set as default").clicked() {
                                 make_default = Some(d.id.clone());
                             }
