@@ -1,21 +1,21 @@
-//! Secondary windows (egui), each started as `volscroll.exe --ui <kind>` so the tray
-//! process stays a tiny, dependency-light Win32 program.
+//! Secondary windows (egui with a Windows 11 look), each started as
+//! `volscroll.exe --ui <kind>` so the tray process stays a small Win32 program.
 
 mod config;
 mod devices;
 mod slider;
+pub mod theme;
 mod updater;
 
-use crate::fonts::FontCache;
 use crate::render;
 use crate::settings::Rgb;
 use eframe::egui;
 use std::sync::Arc;
 
-pub const TITLE_CONFIG: &str = "Configuration (volscroll)";
-pub const TITLE_DEVICES: &str = "Audio Playback Devices (volscroll)";
-pub const TITLE_SLIDER: &str = "Volume Slider Control (volscroll)";
-pub const TITLE_UPDATE: &str = "Update (volscroll)";
+pub const TITLE_CONFIG: &str = "volscroll settings";
+pub const TITLE_DEVICES: &str = "Playback devices - volscroll";
+pub const TITLE_SLIDER: &str = "Volume - volscroll";
+pub const TITLE_UPDATE: &str = "Updates - volscroll";
 
 pub fn run(kind: &str) -> i32 {
     crate::win::init_com();
@@ -35,6 +35,13 @@ pub fn run(kind: &str) -> i32 {
     }
 }
 
+/// Open another volscroll window (e.g. "devices" from the volume flyout).
+pub(crate) fn open_window(kind: &str) {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).args(["--ui", kind]).spawn();
+    }
+}
+
 /// Window icon: the speaker glyph.
 pub(crate) fn window_icon() -> Arc<egui::IconData> {
     let pm = render::speaker_icon(64, Rgb::SKY_BLUE, 3, false);
@@ -44,23 +51,6 @@ pub(crate) fn window_icon() -> Arc<egui::IconData> {
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
     Arc::new(egui::IconData { rgba, width: 64, height: 64 })
-}
-
-/// Use a modern system UI font (Segoe UI Variable on Windows 11) for the windows.
-pub(crate) fn install_ui_font(ctx: &egui::Context, fonts: &FontCache) {
-    for family in ["Segoe UI Variable Text", "Segoe UI"] {
-        if let Some((bytes, index)) = fonts.face_bytes(family) {
-            let mut defs = egui::FontDefinitions::default();
-            let mut data = egui::FontData::from_owned(bytes);
-            data.index = index;
-            defs.font_data.insert("ui".into(), Arc::new(data));
-            if let Some(v) = defs.families.get_mut(&egui::FontFamily::Proportional) {
-                v.insert(0, "ui".into());
-            }
-            ctx.set_fonts(defs);
-            break;
-        }
-    }
 }
 
 pub(crate) fn texture(ctx: &egui::Context, name: &str, pm: &tiny_skia::Pixmap, nearest: bool) -> egui::TextureHandle {
@@ -79,4 +69,15 @@ pub(crate) fn arr_to_rgb(a: [u8; 3]) -> Rgb {
 
 pub(crate) fn rgb_to_color32(c: Rgb) -> egui::Color32 {
     egui::Color32::from_rgb(c.0, c.1, c.2)
+}
+
+pub(crate) fn color32_to_rgb(c: egui::Color32) -> Rgb {
+    Rgb(c.r(), c.g(), c.b())
+}
+
+/// Native-frame styling (dark title bar, caption colour) once the window exists.
+pub(crate) fn style_frame(frame_no: u32, title: &str, p: &theme::Pal) {
+    if frame_no == 1 || frame_no == 10 {
+        crate::win::style_window(title, p.dark, p.bg_rgb);
+    }
 }

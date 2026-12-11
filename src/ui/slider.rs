@@ -1,42 +1,35 @@
-//! Volume Slider Control: a small always-on-top popup near the tray with a slider,
-//! mute button and peak meter. Closes when it loses focus or on Escape.
+//! Volume flyout, modelled on the Windows 11 quick-settings volume row: mute button,
+//! slider, value, and a chevron to pick the output device. Closes when it loses focus.
 
+use super::theme::{self, icon, Pal};
 use super::*;
 use crate::audio::{Audio, Endpoint};
-use crate::settings::gradient;
+use crate::settings::{gradient, Settings};
 use crate::taskbar::{self, Edge};
-use crate::win::wide;
-use eframe::egui::{self, vec2, Color32, RichText, Stroke};
+use crate::win;
+use eframe::egui::{self, pos2, vec2, Color32, Margin, RichText, Stroke};
 use std::time::{Duration, Instant};
-use windows::core::PCWSTR;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
-use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 
-const W: f32 = 340.0;
-const H: f32 = 104.0;
+const W: f32 = 360.0;
+const H: f32 = 108.0;
 
 struct SliderApp {
     audio: Option<Audio>,
     ep: Option<Endpoint>,
-    meter: Option<IAudioMeterInformation>,
     last_check: Instant,
     vol: f32,
     muted: bool,
     peak: f32,
-    hold: f32,
-    hold_at: Instant,
     had_focus: bool,
     frames: u32,
     scroll_acc: f32,
-    icons: Option<[egui::TextureHandle; 2]>,
+    pal: Pal,
 }
 
-/// Target position (physical px) next to the tray, like tb-vol-scroll.
+/// Target position (physical px) next to the notification area, like the Windows flyouts.
 fn target_position(scale: f32) -> (f32, f32) {
     let (edge, work, _) = taskbar::primary();
-    let (w, h, m) = (W * scale, H * scale, 10.0 * scale);
+    let (w, h, m) = (W * scale, H * scale, 12.0 * scale);
     match edge {
         Edge::Left => (work.left as f32 + m, work.bottom as f32 - h - m),
         Edge::Top => (work.right as f32 - w - m, work.top as f32 + m),
@@ -45,9 +38,7 @@ fn target_position(scale: f32) -> (f32, f32) {
 }
 
 pub fn run() -> eframe::Result<()> {
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    }
+    win::dpi_aware();
     let scale = taskbar::primary().2 as f32 / 96.0;
     let (x, y) = target_position(scale);
     let opts = eframe::NativeOptions {
@@ -66,21 +57,18 @@ pub fn run() -> eframe::Result<()> {
         TITLE_SLIDER,
         opts,
         Box::new(|cc| {
-            install_ui_font(&cc.egui_ctx, &crate::fonts::FontCache::new());
+            let pal = theme::setup(&cc.egui_ctx, &crate::fonts::FontCache::new(), Settings::load().ui.theme);
             let mut app = SliderApp {
                 audio: Audio::new().ok(),
                 ep: None,
-                meter: None,
                 last_check: Instant::now() - Duration::from_secs(10),
                 vol: 0.0,
                 muted: false,
                 peak: 0.0,
-                hold: 0.0,
-                hold_at: Instant::now(),
                 had_focus: false,
                 frames: 0,
                 scroll_acc: 0.0,
-                icons: None,
+                pal,
             };
             app.check_device();
             Ok(Box::new(app))
@@ -96,17 +84,16 @@ impl SliderApp {
         let id = a.default_id();
         if id.as_deref() != self.ep.as_ref().map(|e| e.id.as_str()) {
             self.ep = a.default_endpoint();
-            self.meter = self.ep.as_ref().and_then(|e| e.meter());
         }
     }
 
     fn set_volume(&mut self, v: f32) {
         let Some(ep) = &self.ep else { return };
-        let v = v.clamp(0.0, 100.0);
-        ep.set_volume(v.round() as u32);
-        if v.round() == 0.0 && !ep.is_muted() {
+        let v = v.clamp(0.0, 100.0).round();
+        ep.set_volume(v as u32);
+        if v == 0.0 && !ep.is_muted() {
             ep.set_mute(true);
-        } else if v.round() > 0.0 && ep.is_muted() {
+        } else if v > 0.0 && ep.is_muted() {
             ep.set_mute(false);
         }
     }
@@ -116,25 +103,14 @@ impl eframe::App for SliderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frames += 1;
         if self.frames == 2 {
-            // Correct the position with the real scale factor, round the corners (Win11) and focus.
+            // Correct the position with the real scale factor, round the corners and take focus.
             let ppp = ctx.pixels_per_point();
             let (x, y) = target_position(ppp);
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x / ppp, y / ppp)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos2(x / ppp, y / ppp)));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            let t = wide(TITLE_SLIDER);
-            unsafe {
-                if let Ok(h) = FindWindowW(PCWSTR::null(), PCWSTR(t.as_ptr())) {
-                    let pref = DWMWCP_ROUND;
-                    let _ = DwmSetWindowAttribute(
-                        h,
-                        DWMWA_WINDOW_CORNER_PREFERENCE,
-                        &pref as *const _ as *const _,
-                        std::mem::size_of_val(&pref) as u32,
-                    );
-                }
-            }
+            win::style_window(TITLE_SLIDER, self.pal.dark, self.pal.bg_rgb);
         }
-        // Close when focus is lost (click elsewhere / on the tray icon again) or on Escape.
+        // Close when focus moves elsewhere (including a second click on the tray icon) or on Escape.
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if focused {
             self.had_focus = true;
@@ -155,61 +131,57 @@ impl eframe::App for SliderApp {
             self.vol = ep.get_volume_scalar() * 100.0;
             self.muted = ep.is_muted();
         }
-        let raw_peak = if self.muted {
-            0.0
-        } else {
-            self.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue().ok() }).unwrap_or(0.0)
-        };
-        // Smooth decay + peak hold, like a mixer meter.
-        self.peak = if raw_peak > self.peak { raw_peak } else { (self.peak - 0.02).max(raw_peak) };
-        if raw_peak >= self.hold || self.hold_at.elapsed() > Duration::from_millis(1200) {
-            self.hold = raw_peak;
-            self.hold_at = Instant::now();
-        }
+        let raw = if self.muted { 0.0 } else { self.ep.as_ref().map(|e| e.peak()).unwrap_or(0.0) };
+        self.peak = if raw > self.peak { raw } else { (self.peak - 0.025).max(raw) };
 
-        let dark = ctx.style().visuals.dark_mode;
-        let icons = self
-            .icons
-            .get_or_insert_with(|| {
-                let fg = if dark { crate::settings::Rgb(235, 235, 235) } else { crate::settings::Rgb(30, 30, 30) };
-                [
-                    texture(ctx, "spk_on", &render::speaker_icon(64, fg, 3, false), false),
-                    texture(ctx, "spk_off", &render::speaker_icon(64, fg, 0, true), false),
-                ]
-            })
-            .clone();
-
+        let p = self.pal;
         let frame = egui::Frame::new()
-            .fill(if dark { Color32::from_rgb(40, 40, 40) } else { Color32::from_rgb(249, 249, 249) })
-            .stroke(Stroke::new(1.0_f32, if dark { Color32::from_gray(70) } else { Color32::from_gray(200) }))
-            .inner_margin(14.0);
+            .fill(p.popup)
+            .stroke(Stroke::new(1.0_f32, p.control_border))
+            .inner_margin(Margin { left: 16, right: 12, top: 14, bottom: 12 });
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             let name = match &self.ep {
                 Some(ep) => format!("{}{}", ep.name, if ep.bluetooth { " (Bluetooth)" } else { "" }),
                 None => "No playback device".into(),
             };
-            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(name).small().color(p.text2)).truncate());
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let icon = if self.muted { &icons[1] } else { &icons[0] };
-                let btn = egui::Button::image(egui::Image::new(icon).fit_to_exact_size(vec2(22.0, 22.0))).frame(false);
-                if ui.add(btn).on_hover_text(if self.muted { "Unmute" } else { "Mute" }).clicked() {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let ic = if self.muted || self.vol < 0.5 {
+                    icon::MUTE
+                } else if self.vol < 34.0 {
+                    icon::VOLUME1
+                } else if self.vol < 67.0 {
+                    icon::VOLUME2
+                } else {
+                    icon::VOLUME3
+                };
+                let mute_btn =
+                    theme::icon_button(ui, &p, ic, 36.0).on_hover_text(if self.muted { "Unmute" } else { "Mute" });
+                if mute_btn.clicked() {
                     if let Some(ep) = &self.ep {
                         ep.set_mute(!self.muted);
                     }
                 }
-                ui.spacing_mut().slider_width = W - 28.0 - 22.0 - 70.0;
                 let mut v = self.vol;
-                let r = ui.add(egui::Slider::new(&mut v, 0.0..=100.0).show_value(false));
+                let slider_w = ui.available_width() - 36.0 - 44.0 - 12.0;
+                let r = theme::slider(ui, &p, &mut v, 0.0..=100.0, slider_w);
                 if r.changed() {
                     self.set_volume(v);
                 }
-                ui.label(
-                    RichText::new(if self.muted { "Muted".to_string() } else { format!("{:.0}%", self.vol) })
-                        .size(15.0),
+                ui.add_sized(
+                    vec2(36.0, 32.0),
+                    egui::Label::new(RichText::new(format!("{:.0}", self.vol)).color(p.text)),
                 );
+                if theme::icon_button(ui, &p, icon::CHEVRON_RIGHT, 36.0)
+                    .on_hover_text("Choose a sound output")
+                    .clicked()
+                {
+                    open_window("devices");
+                }
             });
-            // Wheel anywhere over the popup adjusts by 2%.
+            // Wheel anywhere over the flyout adjusts by 2%.
             let dy = ctx.input(|i| i.raw_scroll_delta.y);
             if dy != 0.0 {
                 self.scroll_acc += dy;
@@ -219,25 +191,23 @@ impl eframe::App for SliderApp {
                     self.set_volume(self.vol.round() + notches * 2.0);
                 }
             }
-            ui.add_space(8.0);
-            // Peak meter.
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
-            let p = ui.painter();
-            p.rect_filled(rect, 3.0, if dark { Color32::from_gray(70) } else { Color32::from_gray(210) });
+            // Output level meter under the slider.
+            ui.add_space(6.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(rect, 1.5, p.control_border);
             let level = (self.peak * self.vol / 100.0).clamp(0.0, 1.0);
             if level > 0.0 {
                 let mut r = rect;
                 r.set_width(rect.width() * level);
-                p.rect_filled(r, 3.0, rgb_to_color32(gradient(100.0 - level * 100.0)));
+                let col = if level > 0.85 {
+                    rgb_to_color32(gradient(100.0 - level * 100.0))
+                } else {
+                    p.accent.gamma_multiply(0.8)
+                };
+                painter.rect_filled(r, 1.5, col);
             }
-            let hold = (self.hold * self.vol / 100.0).clamp(0.0, 1.0);
-            if hold > 0.01 {
-                let x = rect.left() + rect.width() * hold;
-                p.line_segment(
-                    [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                    Stroke::new(2.0_f32, Color32::from_gray(150)),
-                );
-            }
+            let _ = Color32::TRANSPARENT;
         });
     }
 }

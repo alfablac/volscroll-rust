@@ -1,15 +1,17 @@
-//! Update window: checks GitHub releases, downloads and installs the new executable.
+//! Updates window, styled like Windows Update: status card with the main action on the right.
 
+use super::theme::{self, icon, Pal};
 use super::*;
+use crate::settings::Settings;
 use crate::update::{self, Release};
 use crate::win;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Margin, RichText};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 enum State {
     Checking,
-    UpToDate(String),
+    UpToDate,
     Available(Release),
     Downloading,
     Installing,
@@ -18,13 +20,16 @@ enum State {
 
 struct UpdateApp {
     state: Arc<Mutex<State>>,
+    pal: Pal,
+    frame_no: u32,
 }
 
 pub fn run() -> eframe::Result<()> {
+    win::dpi_aware();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE_UPDATE)
-            .with_inner_size([400.0, 190.0])
+            .with_inner_size([560.0, 230.0])
             .with_resizable(false)
             .with_icon(window_icon()),
         centered: true,
@@ -34,8 +39,8 @@ pub fn run() -> eframe::Result<()> {
         TITLE_UPDATE,
         opts,
         Box::new(|cc| {
-            install_ui_font(&cc.egui_ctx, &crate::fonts::FontCache::new());
-            let app = UpdateApp { state: Arc::new(Mutex::new(State::Checking)) };
+            let pal = theme::setup(&cc.egui_ctx, &crate::fonts::FontCache::new(), Settings::load().ui.theme);
+            let app = UpdateApp { state: Arc::new(Mutex::new(State::Checking)), pal, frame_no: 0 };
             app.check(cc.egui_ctx.clone());
             Ok(Box::new(app))
         }),
@@ -43,17 +48,13 @@ pub fn run() -> eframe::Result<()> {
 }
 
 impl UpdateApp {
-    fn set(&self, s: State, ctx: &egui::Context) {
-        *self.state.lock().unwrap() = s;
-        ctx.request_repaint();
-    }
-
     fn check(&self, ctx: egui::Context) {
+        *self.state.lock().unwrap() = State::Checking;
         let st = self.state.clone();
         std::thread::spawn(move || {
             let s = match update::latest() {
                 Ok(r) if update::is_newer(&r.tag, update::CURRENT) => State::Available(r),
-                Ok(r) => State::UpToDate(r.tag),
+                Ok(_) => State::UpToDate,
                 Err(e) => State::Failed(e),
             };
             *st.lock().unwrap() = s;
@@ -63,14 +64,13 @@ impl UpdateApp {
 
     fn install(&self, rel: Release, ctx: egui::Context) {
         let Some(url) = rel.asset_url.clone() else {
-            self.set(State::Failed("This release has no .exe attached.".into()), &ctx);
+            *self.state.lock().unwrap() = State::Failed("This release has no volscroll.exe attached.".into());
             return;
         };
-        self.set(State::Downloading, &ctx);
+        *self.state.lock().unwrap() = State::Downloading;
         let st = self.state.clone();
         std::thread::spawn(move || {
-            let r = update::download(&url).and_then(|p| update::install_and_restart(&p));
-            match r {
+            match update::download(&url).and_then(|p| update::install_and_restart(&p)) {
                 Ok(()) => {
                     *st.lock().unwrap() = State::Installing;
                     win::notify_main(win::MSG_QUIT);
@@ -85,67 +85,56 @@ impl UpdateApp {
 
 impl eframe::App for UpdateApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame_no += 1;
+        style_frame(self.frame_no, TITLE_UPDATE, &self.pal);
+        let p = self.pal;
         let state = self.state.lock().unwrap().clone();
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::Grid::new("versions").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                ui.label("Current version:");
-                ui.label(RichText::new(update::CURRENT).strong());
-                ui.end_row();
-                ui.label("Latest version:");
-                match &state {
-                    State::Checking => ui.label("Loading…"),
-                    State::UpToDate(t) => ui.label(RichText::new(t.trim_start_matches('v')).strong()),
-                    State::Available(r) => ui.label(
-                        RichText::new(format!(
-                            "{}{}",
-                            r.tag.trim_start_matches('v'),
-                            if r.prerelease { " (pre-release)" } else { "" }
-                        ))
-                        .strong()
-                        .color(Color32::from_rgb(60, 180, 75)),
-                    ),
-                    _ => ui.label("—"),
-                };
-                ui.end_row();
-            });
-            ui.add_space(8.0);
-            match &state {
-                State::Checking => {
-                    ui.spinner();
-                }
-                State::UpToDate(_) => {
-                    ui.label("You are running the latest version.");
-                }
-                State::Available(_) => {
-                    ui.label("A new version is available.");
-                }
-                State::Downloading => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Downloading…");
-                    });
-                }
-                State::Installing => {
-                    ui.label("Installing and restarting…");
-                }
-                State::Failed(e) => {
-                    ui.colored_label(Color32::from_rgb(220, 60, 60), format!("Update check failed: {e}"));
-                }
+        let (title, desc) = match &state {
+            State::Checking => ("Checking for updates…".to_string(), format!("Installed version {}", update::CURRENT)),
+            State::UpToDate => {
+                ("You're up to date".into(), format!("volscroll {} is the latest version", update::CURRENT))
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if let State::Available(r) = &state {
-                    if ui.button(RichText::new("Download & Install").strong()).clicked() {
-                        self.install(r.clone(), ctx.clone());
+            State::Available(r) => (
+                format!("volscroll {} is available", r.tag.trim_start_matches('v')),
+                format!("Installed version {}{}", update::CURRENT, if r.prerelease { " · pre-release" } else { "" }),
+            ),
+            State::Downloading => ("Downloading…".into(), "This only takes a moment".into()),
+            State::Installing => ("Installing and restarting…".into(), String::new()),
+            State::Failed(e) => ("Couldn't check for updates".into(), e.clone()),
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin::symmetric(24, 20)))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Updates").text_style(theme::subtitle_style()).color(p.text));
+                ui.add_space(14.0);
+                let mut action = None;
+                theme::card(ui, &p, Some(icon::SYNC), &title, Some(&desc), |ui| match &state {
+                    State::Checking | State::Downloading | State::Installing => {
+                        ui.spinner();
                     }
+                    State::Available(r) => {
+                        if theme::accent_button(ui, &p, "Download and install").clicked() {
+                            action = Some(Some(r.clone()));
+                        }
+                    }
+                    _ => {
+                        if theme::button(ui, "Check again").clicked() {
+                            action = Some(None);
+                        }
+                    }
+                });
+                match action {
+                    Some(Some(r)) => self.install(r, ctx.clone()),
+                    Some(None) => self.check(ctx.clone()),
+                    None => {}
                 }
-                if ui.button("View releases").clicked() {
+                ui.add_space(10.0);
+                if ui.link("Release notes and downloads").clicked() {
                     win::open(&update::releases_url());
                 }
-                if ui.button("Close").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
             });
-        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 }

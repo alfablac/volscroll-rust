@@ -26,9 +26,10 @@ A small, native tray app: put the mouse over the taskbar and use the wheel to ch
 - **Live tray icon.** Shows the volume and mute state, with seven styles: Number, Badge, Ring, Ring + number, Bars, Speaker, Level meter.
 - **Status bar near the cursor.** Four styles: Classic, Pill, Flyout (Windows 11 look), Minimal. It follows the cursor and auto-hides.
 - **Any font.** Installed fonts at any weight (variable fonts supported) or your own `.ttf`/`.otf` files. Default is *Segoe UI Variable*.
-- **Volume slider popup.** Slider, mute button and peak meter, one click on the tray icon.
+- **Native-looking windows.** Settings, volume flyout and device list styled like Windows 11, following your light/dark mode and accent colour.
+- **Volume flyout.** Mute button, slider, level meter and a shortcut to the output list, one click on the tray icon.
 - **Playback devices window.** See all outputs and pick the default one.
-- **Start with Windows.** From the tray menu, the settings or the installer.
+- **Always on.** Starts with Windows by default and restarts itself if it ever crashes or stops responding.
 - **Self-update** from GitHub releases.
 - **Light footprint.** Single ~5 MB executable, no runtime, settings in a plain TOML file.
 
@@ -66,11 +67,23 @@ Below the *precise threshold* (10% by default) scrolling uses the precise step a
 
 ## Customization
 
-Open **Configuration** from the tray menu. Every change has a live preview.
+Open **Configuration** from the tray menu. Changes apply immediately, and the status bar and tray icon pages show a live preview.
 
 - **Behavior:** scroll steps, precise threshold, invert direction, enable/disable each hotkey, wrap-around when switching devices, handling scrolls while the taskbar is hidden, status bar timeout, start with Windows, run as administrator.
 - **Status bar:** style, font, colour (solid or red→green gradient), text colour, opacity, padding, corner radius.
 - **Tray icon:** style, how mute is shown (crossed speaker, red "M", or dimmed), font, colour/gradient, and an optional manual size, alignment and anti-aliasing override.
+- **About:** app theme (system, dark or light), settings and fonts folders, reset to defaults, update check.
+
+### Always on
+
+volscroll is meant to just be there:
+
+- The first launch turns on **Start with Windows** (the installer asks instead).
+- `volscroll.exe` is a small supervisor that runs the actual tray process and starts it again if it crashes, is killed, or stops responding for 30 seconds. If it fails 5 times within a minute it gives up and tells you. That's why Task Manager shows two `volscroll.exe` processes.
+- If the Windows audio service restarts, volscroll reconnects on its own. If Explorer restarts, the tray icon comes back.
+- After Windows restarts for updates, volscroll is restored too.
+
+Turn off **Keep volscroll running** under *Behavior → Startup and reliability* to disable the automatic restarts.
 
 ### Custom fonts
 
@@ -101,6 +114,7 @@ font = { family = "Cascadia Code", size = 11.0, weight = 600 }
 |---|---|
 | `trayless` | Run without a tray icon. Open the settings with `volscroll.exe --ui config`. |
 | `--ui config` / `devices` / `slider` / `update` | Open one of the windows directly. |
+| `--worker` | Internal: the tray process started by the supervisor. |
 
 > [!WARNING]
 > With **Request Administrator permissions on startup** enabled, Windows shows a UAC prompt each time volscroll starts with Windows. Elevation is only needed for scrolling while an elevated window has focus.
@@ -122,7 +136,7 @@ To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php
 iscc /DAppVersion=1.0.0 installer\volscroll.iss   # target\installer\volscroll-setup-1.0.0.exe
 ```
 
-`cargo run --example preview` renders every style into `docs/styles.png`. It works on any OS because the drawing code is platform independent.
+`cargo run --example preview` renders every style into `docs/styles.png`, and `cargo run -- --ui config` opens the settings window with simulated audio devices. Both work on any OS because the drawing and UI code are platform independent.
 
 ### Releasing
 
@@ -139,11 +153,12 @@ GitHub Actions lints, tests and builds the exe, installer and portable zip, then
 
 | Module | Role |
 |---|---|
+| `supervisor.rs` | Starts the tray process, restarts it after a crash or hang, single-instance lock |
 | `app.rs` | Tray process: hidden Win32 window, `Shell_NotifyIcon`, a low-level mouse hook on its own thread, scroll actions |
 | `audio.rs` | Core Audio (`IAudioEndpointVolume`, `IAudioMeterInformation`, `IMMNotificationClient`) and `IPolicyConfig` for switching the default device |
 | `render.rs` | Tray icons and status bars drawn with [tiny-skia](https://github.com/RazrFalcon/tiny-skia) and [ab_glyph](https://github.com/alexheretic/ab-glyph) |
 | `overlay.rs` | The status bar as a click-through, per-pixel-alpha layered window |
-| `ui/` | Settings, devices, slider and update windows in [egui](https://github.com/emilk/egui), started as `volscroll.exe --ui <kind>` so the tray process stays lean |
+| `ui/` | Settings, devices, flyout and update windows in [egui](https://github.com/emilk/egui) with a Windows 11 theme (`ui/theme.rs`), started as `volscroll.exe --ui <kind>` so the tray process stays lean |
 
 ## Acknowledgements
 

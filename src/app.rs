@@ -10,22 +10,20 @@ use crate::settings::Settings;
 use crate::taskbar::{self, Edge};
 use crate::ui;
 use crate::win::{self, copy_wide, wide};
-use crate::{autostart, update};
+use crate::{autostart, supervisor, update};
 use ab_glyph::FontArc;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
-};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, GetDC, ReleaseDC};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolumeCallback;
 use windows::Win32::Media::Audio::IMMNotificationClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{
     GetSystemMetricsForDpi, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -69,7 +67,7 @@ static IGNORE_VISIBILITY: AtomicBool = AtomicBool::new(false);
 static CONSUME_WHEEL: AtomicBool = AtomicBool::new(false);
 static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
 static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
-static MUTEX: AtomicIsize = AtomicIsize::new(0);
+static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -97,6 +95,7 @@ struct App {
     slider_seen_alive: Option<Instant>,
     hook_thread: u32,
     tray_retry: u32,
+    ticks: u32,
     msg_taskbar_created: u32,
     msg_reload: u32,
     msg_quit: u32,
@@ -118,71 +117,14 @@ fn message_box(text: &str, flags: MESSAGEBOX_STYLE) {
     }
 }
 
-fn acquire_mutex() -> bool {
-    let name = wide("Local\\volscroll-rust-single-instance");
-    unsafe {
-        match CreateMutexW(None, false, PCWSTR(name.as_ptr())) {
-            Ok(h) => {
-                if GetLastError() == ERROR_ALREADY_EXISTS {
-                    let _ = CloseHandle(h);
-                    false
-                } else {
-                    MUTEX.store(h.0 as isize, Ordering::SeqCst);
-                    true
-                }
-            }
-            Err(_) => true,
-        }
-    }
-}
-
-fn release_mutex() {
-    let h = MUTEX.swap(0, Ordering::SeqCst);
-    if h != 0 {
-        unsafe {
-            let _ = CloseHandle(HANDLE(h as *mut std::ffi::c_void));
-        }
-    }
-}
-
-/// Relaunch this exe (optionally elevated). Returns true if the new process started.
-fn relaunch(args: &[String], elevated: bool) -> bool {
-    let mut a: Vec<String> = args
-        .iter()
-        .filter(|x| !has_arg(std::slice::from_ref(x), "administrator") && !has_arg(std::slice::from_ref(x), "updated"))
-        .cloned()
-        .collect();
-    if elevated {
-        a.push("administrator".into());
-    }
-    let exe = win::exe_path();
-    release_mutex();
-    let ok = if elevated {
-        win::shell_execute(Some("runas"), &exe.to_string_lossy(), Some(&a.join(" ")))
-    } else {
-        std::process::Command::new(&exe).args(&a).spawn().is_ok()
-    };
-    if !ok {
-        acquire_mutex();
-    }
-    ok
-}
-
-pub fn run(args: Vec<String>) {
+/// The tray process (`volscroll.exe --worker`), started and watched by [`crate::supervisor`].
+/// Returns the process exit code (see the supervisor's EXIT_* codes).
+pub fn run(args: Vec<String>) -> i32 {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    if !acquire_mutex() {
-        message_box("Another instance is already running.", MB_OK | MB_ICONWARNING);
-        std::process::exit(1);
-    }
     let settings = Settings::load();
-    if settings.behavior.request_admin && !win::is_admin() && !has_arg(&args, "administrator") && relaunch(&args, true)
-    {
-        return;
-    }
     win::init_com();
-    autostart::repair();
 
     let hinst: HINSTANCE = unsafe { GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default() };
     let class = wide(win::MAIN_CLASS);
@@ -240,6 +182,7 @@ pub fn run(args: Vec<String>) {
         slider_seen_alive: None,
         hook_thread: 0,
         tray_retry: 0,
+        ticks: 0,
         msg_taskbar_created: win::registered_message("TaskbarCreated"),
         msg_reload: win::registered_message(win::MSG_RELOAD),
         msg_quit: win::registered_message(win::MSG_QUIT),
@@ -273,7 +216,7 @@ pub fn run(args: Vec<String>) {
             DispatchMessageW(&msg);
         }
     }
-    release_mutex();
+    EXIT_CODE.load(Ordering::SeqCst)
 }
 
 /// Run `f` with the app state. Returns None if the state is busy (re-entrant message).
@@ -539,11 +482,10 @@ fn on_command(hwnd: HWND, id: usize) {
             win::shell_execute(Some("open"), "explorer.exe", Some("shell:startup"));
         }
         ID_RESTART | ID_RESTART_ADMIN => {
-            let args = with_app(|a| a.args.clone()).unwrap_or_default();
-            if relaunch(&args, id == ID_RESTART_ADMIN) {
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
+            let code = if id == ID_RESTART_ADMIN { supervisor::EXIT_RESTART_ADMIN } else { supervisor::EXIT_RESTART };
+            EXIT_CODE.store(code, Ordering::SeqCst);
+            unsafe {
+                let _ = DestroyWindow(hwnd);
             }
         }
         ID_EXIT => unsafe {
@@ -827,6 +769,17 @@ impl App {
     }
 
     fn poll_children(&mut self) {
+        // Every 5 s: if the audio service restarted, the endpoint objects go stale; rebuild them.
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks.is_multiple_of(50) && self.endpoint.as_ref().is_some_and(|e| !e.alive()) {
+            if let Some(old) = self.endpoint.take() {
+                old.unregister(&self.vol_cb);
+            }
+            if let Some(a) = self.audio.take() {
+                a.unregister(&self.dev_cb);
+            }
+            self.init_audio();
+        }
         // Explorer may not be ready yet when started with Windows: keep trying to add the icon.
         if !self.trayless && !self.tray_added {
             self.tray_retry += 1;

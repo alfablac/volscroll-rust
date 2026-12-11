@@ -75,6 +75,7 @@ pub struct Endpoint {
     pub bluetooth: bool,
     pub device: IMMDevice,
     pub volume: IAudioEndpointVolume,
+    meter: std::cell::OnceCell<Option<IAudioMeterInformation>>,
 }
 
 fn device_id(d: &IMMDevice) -> String {
@@ -178,7 +179,7 @@ impl Endpoint {
         let bluetooth = string_prop(&device, &PKEY_DEVICE_PARENT_INSTANCE)
             .map(|s| s.to_ascii_uppercase().contains("BTH"))
             .unwrap_or(false);
-        Some(Endpoint { id, name, bluetooth, device, volume })
+        Some(Endpoint { id, name, bluetooth, device, volume, meter: Default::default() })
     }
 
     pub fn get_volume_scalar(&self) -> f32 {
@@ -213,8 +214,15 @@ impl Endpoint {
         }
     }
 
-    pub fn meter(&self) -> Option<IAudioMeterInformation> {
-        unsafe { self.device.Activate(CLSCTX_ALL, None).ok() }
+    /// Current output peak, 0..1 (before the master volume is applied).
+    pub fn peak(&self) -> f32 {
+        let m = self.meter.get_or_init(|| unsafe { self.device.Activate(CLSCTX_ALL, None).ok() });
+        m.as_ref().and_then(|m| unsafe { m.GetPeakValue().ok() }).unwrap_or(0.0)
+    }
+
+    /// False once the endpoint object went stale (audio service restarted, device gone).
+    pub fn alive(&self) -> bool {
+        unsafe { self.volume.GetMasterVolumeLevelScalar().is_ok() }
     }
 
     pub fn register(&self, cb: &IAudioEndpointVolumeCallback) {

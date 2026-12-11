@@ -129,3 +129,99 @@ pub fn pick_font_file() -> Option<PathBuf> {
         s.map(PathBuf::from)
     }
 }
+
+/// Opt in to per-monitor DPI awareness (call before creating windows).
+pub fn dpi_aware() {
+    use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+fn reg_value(
+    path: &str,
+    name: &str,
+    flags: windows::Win32::System::Registry::REG_ROUTINE_FLAGS,
+    buf: &mut [u8],
+) -> Option<usize> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER};
+    let p = wide(path);
+    let n = wide(name);
+    let mut size = buf.len() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(p.as_ptr()),
+            PCWSTR(n.as_ptr()),
+            flags,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    Some(size as usize)
+}
+
+/// Windows "Choose your app mode" setting: true when apps should be dark.
+pub fn system_dark_mode() -> bool {
+    use windows::Win32::System::Registry::RRF_RT_REG_DWORD;
+    let mut b = [0u8; 4];
+    match reg_value(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme",
+        RRF_RT_REG_DWORD,
+        &mut b,
+    ) {
+        Some(_) => u32::from_le_bytes(b) == 0,
+        None => true,
+    }
+}
+
+/// The user's accent colour, picked the way Windows 11 controls do:
+/// a lighter shade on dark backgrounds, a darker one on light backgrounds.
+pub fn accent_color(dark: bool) -> crate::settings::Rgb {
+    use crate::settings::Rgb;
+    use windows::Win32::System::Registry::{RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
+    let mut pal = [0u8; 32];
+    if reg_value(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+        "AccentPalette",
+        RRF_RT_REG_BINARY,
+        &mut pal,
+    ) == Some(32)
+    {
+        // 8 RGBA entries: Light3, Light2, Light1, Accent, Dark1, Dark2, Dark3, (unused)
+        let i = if dark { 1 } else { 4 } * 4;
+        return Rgb(pal[i], pal[i + 1], pal[i + 2]);
+    }
+    let mut b = [0u8; 4];
+    if reg_value(r"Software\Microsoft\Windows\DWM", "AccentColor", RRF_RT_REG_DWORD, &mut b).is_some() {
+        return Rgb(b[0], b[1], b[2]); // 0xAABBGGRR
+    }
+    if dark {
+        Rgb(0x60, 0xCD, 0xFF)
+    } else {
+        Rgb(0x00, 0x5F, 0xB8)
+    }
+}
+
+/// Make a window's native frame match the app: dark/light title bar, caption colour,
+/// and rounded corners on Windows 11.
+pub fn style_window(title: &str, dark: bool, caption: crate::settings::Rgb) {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_ROUND,
+    };
+    let Some(h) = find_window(None, Some(title)) else { return };
+    unsafe {
+        let dark_v: i32 = dark as i32;
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_v as *const _ as *const _, 4);
+        let color = COLORREF(caption.0 as u32 | (caption.1 as u32) << 8 | (caption.2 as u32) << 16);
+        let _ = DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, &color as *const _ as *const _, 4);
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4);
+    }
+}

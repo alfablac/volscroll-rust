@@ -63,6 +63,25 @@ impl FontCache {
         self.db.with_face_data(id, |d, i| (d.to_vec(), i))
     }
 
+    /// Like `face_bytes`, for a specific weight (e.g. "Segoe UI" 600 = Segoe UI Semibold).
+    pub fn face_bytes_weight(&self, family: &str, weight: u16) -> Option<(Vec<u8>, u32)> {
+        let query = fontdb::Query {
+            families: &[fontdb::Family::Name(family)],
+            weight: fontdb::Weight(weight),
+            ..Default::default()
+        };
+        let id = self.db.query(&query)?;
+        let face = self.db.face(id)?;
+        if !face.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(family)) {
+            return None;
+        }
+        // Avoid a variable font (egui would render it at its default weight).
+        if weight >= 550 && face.weight.0 < 550 {
+            return None;
+        }
+        self.db.with_face_data(id, |d, i| (d.to_vec(), i))
+    }
+
     pub fn resolve(&mut self, spec: &FontSpec) -> FontArc {
         let key = format!("{}|{}|{}|{:?}", spec.family, spec.weight, spec.italic, spec.file);
         if let Some(f) = self.cache.get(&key) {

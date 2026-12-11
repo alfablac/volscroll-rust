@@ -222,6 +222,8 @@ pub struct Behavior {
     pub auto_hide_ms: u32,
     /// Restart elevated on startup (needed to scroll over elevated windows' taskbar previews).
     pub request_admin: bool,
+    /// Restart volscroll automatically if it crashes or stops responding.
+    pub keep_alive: bool,
 }
 
 impl Default for Behavior {
@@ -240,6 +242,7 @@ impl Default for Behavior {
             show_status_bar: true,
             auto_hide_ms: 1000,
             request_admin: false,
+            keep_alive: true,
         }
     }
 }
@@ -316,12 +319,43 @@ impl Default for Tray {
     }
 }
 
+/// Colour scheme of the settings/slider/devices windows.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    /// Follow the Windows "app mode" (light/dark).
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 3] = [Theme::System, Theme::Dark, Theme::Light];
+    pub fn label(self) -> &'static str {
+        match self {
+            Theme::System => "Use system setting",
+            Theme::Dark => "Dark",
+            Theme::Light => "Light",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Ui {
+    pub theme: Theme,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Settings {
     pub behavior: Behavior,
     pub status_bar: StatusBar,
     pub tray: Tray,
+    pub ui: Ui,
+    /// Set after the first launch (when "Start with Windows" is switched on by default).
+    pub first_run_done: bool,
 }
 
 const FILE_NAME: &str = "volscroll.toml";

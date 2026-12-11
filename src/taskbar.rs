@@ -141,17 +141,32 @@ pub fn monitor_rect_at(pt: POINT) -> RECT {
     monitor_info(unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) }).rcMonitor
 }
 
+/// A screen rectangle in physical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl From<RECT> for WorkArea {
+    fn from(r: RECT) -> Self {
+        WorkArea { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    }
+}
+
 /// Primary taskbar: (edge, work area of its monitor, its DPI).
-pub fn primary() -> (Edge, RECT, u32) {
+pub fn primary() -> (Edge, WorkArea, u32) {
     match all_taskbars().first() {
         Some(&h) => {
             let mi = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
             let dpi = unsafe { GetDpiForWindow(h) };
-            (edge_of(h), mi.rcWork, if dpi == 0 { 96 } else { dpi })
+            (edge_of(h), mi.rcWork.into(), if dpi == 0 { 96 } else { dpi })
         }
         None => {
             let mi = monitor_info(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTONEAREST) });
-            (Edge::Bottom, mi.rcWork, 96)
+            (Edge::Bottom, mi.rcWork.into(), 96)
         }
     }
 }

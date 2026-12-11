@@ -74,6 +74,28 @@ pub fn set_enabled(enable: bool) -> windows::core::Result<()> {
     }
 }
 
+/// True when the installer already asked the user about starting with Windows
+/// (so the app's first launch shouldn't decide for them).
+pub fn installer_decided() -> bool {
+    use windows::Win32::System::Registry::RRF_RT_REG_DWORD;
+    let key = wide(r"Software\volscroll");
+    let val = wide("InstallerHandledStartup");
+    let mut data = 0u32;
+    let mut size = 4u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(val.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+        .is_ok()
+    }
+}
+
 /// If autostart is on but points at an old location (exe moved/updated), point it here.
 pub fn repair() {
     if let Some(cmd) = registered_command() {

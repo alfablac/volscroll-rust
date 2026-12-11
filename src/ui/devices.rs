@@ -1,26 +1,29 @@
-//! Audio Playback Devices window: list active outputs and change the default one.
+//! Playback devices window: a Settings-style list of outputs; pick the default one.
 
+use super::theme::{self, icon, Pal};
 use super::*;
 use crate::audio::{Audio, DeviceInfo};
+use crate::settings::Settings;
 use crate::win;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Margin, RichText};
 use std::time::{Duration, Instant};
 
 struct DevicesApp {
     audio: Option<Audio>,
     list: Vec<DeviceInfo>,
-    selected: Option<String>,
     last: Instant,
     error: Option<String>,
-    speaker: Option<egui::TextureHandle>,
+    pal: Pal,
+    frame_no: u32,
 }
 
 pub fn run() -> eframe::Result<()> {
+    win::dpi_aware();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE_DEVICES)
-            .with_inner_size([540.0, 320.0])
-            .with_min_inner_size([420.0, 220.0])
+            .with_inner_size([620.0, 420.0])
+            .with_min_inner_size([460.0, 280.0])
             .with_icon(window_icon()),
         centered: true,
         ..Default::default()
@@ -29,12 +32,16 @@ pub fn run() -> eframe::Result<()> {
         TITLE_DEVICES,
         opts,
         Box::new(|cc| {
-            install_ui_font(&cc.egui_ctx, &crate::fonts::FontCache::new());
-            let audio = Audio::new().ok();
-            let mut app =
-                DevicesApp { audio, list: vec![], selected: None, last: Instant::now(), error: None, speaker: None };
+            let pal = theme::setup(&cc.egui_ctx, &crate::fonts::FontCache::new(), Settings::load().ui.theme);
+            let mut app = DevicesApp {
+                audio: Audio::new().ok(),
+                list: vec![],
+                last: Instant::now(),
+                error: None,
+                pal,
+                frame_no: 0,
+            };
             app.refresh();
-            app.selected = app.list.iter().find(|d| d.is_default).map(|d| d.id.clone());
             Ok(Box::new(app))
         }),
     )
@@ -45,118 +52,90 @@ impl DevicesApp {
         self.list = self.audio.as_ref().map(|a| a.devices()).unwrap_or_default();
         self.last = Instant::now();
         if self.audio.is_none() {
-            self.error = Some("Audio service unavailable.".into());
+            self.error = Some("The Windows audio service isn't available.".into());
         }
     }
 
     fn make_default(&mut self, id: &str) {
         if let Some(a) = &self.audio {
-            self.error = a.set_default(id).err().map(|e| format!("Could not change the default device: {e}"));
+            self.error = a.set_default(id).err().map(|e| format!("Couldn't change the default device: {e}"));
         }
         self.refresh();
     }
 }
 
+fn device_icon(d: &DeviceInfo) -> char {
+    let n = d.name.to_lowercase();
+    if d.bluetooth || n.contains("headphone") || n.contains("headset") || n.contains("fone") {
+        icon::HEADPHONES
+    } else {
+        icon::SPEAKERS
+    }
+}
+
 impl eframe::App for DevicesApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame_no += 1;
+        style_frame(self.frame_no, TITLE_DEVICES, &self.pal);
         if self.last.elapsed() > Duration::from_secs(1) {
             self.refresh();
         }
         ctx.request_repaint_after(Duration::from_millis(1000));
-        let speaker = self
-            .speaker
-            .get_or_insert_with(|| {
-                let fg = if ctx.style().visuals.dark_mode {
-                    crate::settings::Rgb(230, 230, 230)
-                } else {
-                    crate::settings::Rgb(40, 40, 40)
-                };
-                texture(ctx, "spk", &render::speaker_icon(40, fg, 3, false), false)
-            })
-            .clone();
-
-        egui::TopBottomPanel::bottom("buttons").show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let sel = self.selected.clone();
-                let sel_is_default =
-                    sel.as_ref().map(|s| self.list.iter().any(|d| &d.id == s && d.is_default)).unwrap_or(true);
-                if ui.add_enabled(!sel_is_default, egui::Button::new("Make default")).clicked() {
-                    if let Some(id) = sel {
-                        self.make_default(&id);
-                    }
+        let p = self.pal;
+        let mut make_default = None;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin::symmetric(24, 16)))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Playback devices").text_style(theme::subtitle_style()).color(p.text));
+                ui.label(
+                    RichText::new("Choose where sound plays. The default device is used by most apps.").color(p.text2),
+                );
+                ui.add_space(12.0);
+                if let Some(e) = &self.error {
+                    ui.colored_label(egui::Color32::from_rgb(255, 99, 97), e);
                 }
-                if ui.button("Refresh").clicked() {
-                    self.refresh();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if self.list.is_empty() {
+                        theme::card(
+                            ui,
+                            &p,
+                            Some(icon::MUTE),
+                            "No playback devices found",
+                            Some("Connect speakers or headphones"),
+                            |_| {},
+                        );
                     }
-                    if ui.button("Sound settings…").clicked() {
-                        win::shell_execute(Some("open"), "control.exe", Some("mmsys.cpl,,0"));
+                    for d in &self.list {
+                        let mut sub = Vec::new();
+                        if d.bluetooth {
+                            sub.push("Bluetooth".to_string());
+                        }
+                        sub.push(if d.muted { "Muted".into() } else { format!("Volume {}%", d.volume) });
+                        let desc = sub.join(" · ");
+                        theme::card(ui, &p, Some(device_icon(d)), &d.name, Some(&desc), |ui| {
+                            if d.is_default {
+                                ui.label(RichText::new("Default").color(p.accent));
+                                theme::glyph(ui, '\u{E73E}', 14.0, p.accent); // CheckMark
+                            } else if theme::button(ui, "Set as default").clicked() {
+                                make_default = Some(d.id.clone());
+                            }
+                        });
                     }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui.link("More sound settings").clicked() {
+                            win::shell_execute(Some("open"), "control.exe", Some("mmsys.cpl,,0"));
+                        }
+                        ui.add_space(16.0);
+                        if ui.link("Volume mixer").clicked() {
+                            win::shell_execute(Some("open"), "sndvol.exe", None);
+                        }
+                    });
                 });
             });
-            ui.add_space(4.0);
-        });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(e) = &self.error {
-                ui.colored_label(Color32::RED, e);
-            }
-            if self.list.is_empty() {
-                ui.label("No active playback devices.");
-                return;
-            }
-            let mut make_default = None;
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                for d in &self.list {
-                    let selected = self.selected.as_deref() == Some(d.id.as_str());
-                    let resp = egui::Frame::new()
-                        .inner_margin(8.0)
-                        .corner_radius(6.0)
-                        .fill(if selected {
-                            ui.visuals().selection.bg_fill.gamma_multiply(0.5)
-                        } else {
-                            Color32::TRANSPARENT
-                        })
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Image::new(&speaker).fit_to_exact_size(egui::vec2(28.0, 28.0)));
-                                ui.vertical(|ui| {
-                                    let mut name = RichText::new(&d.name).strong();
-                                    if d.is_default {
-                                        name = name.color(ui.visuals().hyperlink_color);
-                                    }
-                                    ui.label(name);
-                                    let mut sub = vec![];
-                                    if d.is_default {
-                                        sub.push("Default device".to_string());
-                                    }
-                                    if d.bluetooth {
-                                        sub.push("Bluetooth".into());
-                                    }
-                                    sub.push(if d.muted { "Muted".into() } else { format!("Volume {}%", d.volume) });
-                                    ui.label(RichText::new(sub.join(" · ")).weak());
-                                });
-                            });
-                        })
-                        .response
-                        .interact(egui::Sense::click());
-                    if resp.clicked() {
-                        self.selected = Some(d.id.clone());
-                    }
-                    if resp.double_clicked() {
-                        make_default = Some(d.id.clone());
-                    }
-                }
-            });
-            if let Some(id) = make_default {
-                self.make_default(&id);
-            }
-        });
+        if let Some(id) = make_default {
+            self.make_default(&id);
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

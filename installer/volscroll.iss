@@ -36,9 +36,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Close a running volscroll before upgrading/uninstalling.
-CloseApplications=force
-RestartApplications=no
+CloseApplications=no
 MinVersion=10.0
 
 [Languages]
@@ -61,6 +59,8 @@ Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
+; Tells volscroll the user already chose about autostart here, so its first launch won't change it.
+Root: HKCU; Subkey: "Software\volscroll"; ValueType: dword; ValueName: "InstallerHandledStartup"; ValueData: 1; Flags: uninsdeletekey
 ; Same value the app's own "Start with Windows" toggle uses, so both stay in sync.
 Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: startup
 
@@ -68,9 +68,20 @@ Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; Val
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "StopVolscroll"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM {#AppExe}"; Flags: runhidden; RunOnceId: "StopVolscroll"
 
 [Code]
+// volscroll runs as a supervisor + tray process (the supervisor restarts the tray process if it
+// stops), so stop the whole tree before files are replaced.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+  Result := '';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   // The startup entry may have been enabled from inside the app rather than by the installer.
